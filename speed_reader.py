@@ -17,8 +17,9 @@ COUNT_MS = 600                                    # each step of the 3-2-1
 MIN_SIZE, MAX_SIZE = 10, 150
 BG, PANEL, FIELD = "#15181d", "#20252c", "#0f1115"
 INK, DIM, ACCENT = "#f2f0ea", "#98a1ad", "#ff6b57"
-HINT = ("Paste a link above, open a PDF or Word document, or paste your text here.\n"
+HINT = ("%sPaste a link above, press Open file\u2026, or paste your text here.\n"
         "Then press Play. Double-click any word in this box to start from it.")
+DROP_HINT = "Drag a PDF, Word or text file from its folder and drop it anywhere on this window.\n"
 
 
 DEFAULTS = {"wpm": 300, "font": "Arial", "size": 20, "colour": "#ffffff",
@@ -59,6 +60,7 @@ class App:
         self.countdown, self.shown = 0, 0         # gentle start: 3-2-1, then words so far
         self.key = None                           # names this article in places.json
         self.places = read_json("places.json")
+        self.dropping = False                     # a file is being held over the window
         self.dirty = False
         self.load_id, self.results = 0, queue.Queue()
         self.title = ""
@@ -78,7 +80,7 @@ class App:
         width = min(self.px(1000), int(root.winfo_screenwidth() * 0.9))
         height = min(self.px(760), int(root.winfo_screenheight() * 0.85))
         root.geometry("%dx%d" % (width, height))
-        root.minsize(min(self.px(720), width), min(self.px(520), height))
+        root.minsize(min(self.px(860), width), min(self.px(520), height))
         self.word_font = tkfont.Font(family=self.family.get(), size=saved["size"])
         self.style()
 
@@ -88,8 +90,8 @@ class App:
         self.build_reader()
         self.build_source()
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.enable_drop()
-        self.set_status("Ready.")
+        problem = self.enable_drop()
+        self.set_status(problem or "Ready.", bool(problem))
         self.draw()
         self.entry.focus_set()
 
@@ -166,9 +168,9 @@ class App:
         self.play_button = ttk.Button(row, text="Play", style="Play.TButton", width=7,
                                       command=self.toggle)
         self.play_button.pack(side="left")
-        for label, action in (("Restart", self.restart), ("\u25c0 Sentence", self.back_sentence),
-                              ("Sentence \u25b6", self.next_sentence)):
-            ttk.Button(row, text=label, command=action).pack(side="left", padx=(self.px(6), 0))
+        for label, action in (("Stop", self.stop), ("Restart", self.restart), ("\u25c0 Sentence", self.back_sentence),
+                              ("Sentence \u25b6", self.next_sentence), ("New", self.new)):
+            ttk.Button(row, text=label, width=max(5, len(label)), command=action).pack(side="left", padx=(self.px(6), 0))
         self.speed_label = ttk.Label(row, width=9, anchor="e", font=("Segoe UI", 11, "bold"))
         self.speed_label.pack(side="right")
         self.scale = tk.Scale(row, from_=pacing.MIN_WPM, to=pacing.MAX_WPM, resolution=10,
@@ -217,10 +219,9 @@ class App:
         self.load_button = ttk.Button(box, text="Load", command=self.load)
         self.load_button.grid(row=0, column=2, padx=self.px(6))
         ttk.Button(box, text="Open file\u2026", command=self.browse).grid(row=0, column=3)
-        ttk.Button(box, text="Clear", command=self.clear).grid(row=0, column=4, padx=(self.px(6), 0))
 
         frame = tk.Frame(box, bg=FIELD)
-        frame.grid(row=1, column=0, columnspan=5, sticky="nsew", pady=self.px(8))
+        frame.grid(row=1, column=0, columnspan=4, sticky="nsew", pady=self.px(8))
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
         self.text = tk.Text(frame, wrap="word", undo=True, bg=FIELD, fg=INK, relief="flat",
@@ -233,34 +234,54 @@ class App:
         self.text.configure(yscrollcommand=bar.set)
         self.text.tag_configure("now", background=ACCENT, foreground="#1b0d0a")
         self.text.bind("<<Modified>>", self.text_changed)
+        for name in ("<<Undo>>", "<<Redo>>"):     # these don't always count as a change
+            self.text.bind(name, lambda e: self.root.after_idle(self.undone))
         self.text.bind("<<Paste>>", self.replace_selection)
         self.text.bind("<Double-Button-1>", self.start_here)
-        self.hint = tk.Label(frame, text=HINT, bg=FIELD, fg=DIM, font=("Segoe UI", 10),
+        self.hint = tk.Label(frame, text=HINT % "", bg=FIELD, fg=DIM, font=("Segoe UI", 10),
                              justify="left")
         self.hint.bind("<Button-1>", lambda e: self.text.focus_set())
         self.hint.place(x=self.px(12), y=self.px(10))
 
         self.status = ttk.Label(box, style="Dim.TLabel")
-        self.status.grid(row=2, column=0, columnspan=5, sticky="ew")
+        self.status.grid(row=2, column=0, columnspan=4, sticky="ew")
         box.bind("<Configure>", lambda e: self.status.configure(
             wraplength=max(200, e.width - self.px(24))))
 
     def enable_drop(self):
-        """Dropping files on the window is a bonus: carry on without it if it fails."""
+        """Let files be dropped anywhere. The app still works if this can't be set up."""
         try:
             import tkinterdnd2
             tkinterdnd2.TkinterDnD._require(self.root)
-            self.root.tk.call("tkdnd::drop_target", "register", self.root._w, ("DND_Files",))
-            command = self.root.register(self.dropped)
-            self.root.tk.call("bind", self.root._w, "<<Drop:DND_Files>>", command + " %D")
-        except Exception:
-            pass
+            events = (("<<DropEnter>>", self.drop_enter, ""), ("<<DropLeave>>", self.drop_leave, ""),
+                      ("<<Drop:DND_Files>>", self.dropped, " %D"))
+            commands = [(name, self.root.register(action) + data) for name, action, data in events]
+            for widget in (self.root, self.canvas, self.context, self.text, self.hint, self.entry):
+                self.root.tk.call("tkdnd::drop_target", "register", widget._w, ("DND_Files",))
+                for name, command in commands:
+                    self.root.tk.call("bind", widget._w, name, command)
+        except Exception as error:
+            return "Drag and drop is not available (%s). Use Open file instead." % error
+        self.hint.configure(text=HINT % DROP_HINT)
+        return ""
+
+    def drop_enter(self):
+        self.dropping = True
+        self.draw()
+        return "copy"
+
+    def drop_leave(self):
+        self.dropping = False
+        self.draw()
 
     def dropped(self, data):
+        self.dropping = False
         files = self.root.tk.splitlist(data)
         if files:
             self.source.set(files[0])
-            self.root.after_idle(self.load)
+            self.root.after_idle(self.load, "Only the first file was opened."
+                                 if len(files) > 1 else "")
+        self.draw()
         return "copy"
 
     # ---- getting the text -----------------------------------------------
@@ -271,7 +292,7 @@ class App:
             self.source.set(path)
             self.load()
 
-    def load(self):
+    def load(self, note=""):
         source = self.source.get().strip()
         if not source:
             return self.set_status("Paste a link or choose a file first.", True)
@@ -280,7 +301,7 @@ class App:
         self.load_button.state(["disabled"])
         self.set_status("Loading\u2026")
         threading.Thread(target=self.fetch, args=(self.load_id, source), daemon=True).start()
-        self.root.after(80, self.check_loaded, self.load_id, source)
+        self.root.after(80, self.check_loaded, self.load_id, source, note)
 
     def fetch(self, load_id, source):
         try:
@@ -292,21 +313,23 @@ class App:
             self.results.put((load_id, "", "", "Could not load that (%s: %s)." %
                               (type(error).__name__, error)))
 
-    def check_loaded(self, load_id, source):
+    def check_loaded(self, load_id, source, note):
         if load_id != self.load_id:
             return
         try:
             done, title, text, error = self.results.get_nowait()
         except queue.Empty:
-            self.root.after(80, self.check_loaded, load_id, source)
+            self.root.after(80, self.check_loaded, load_id, source, note)
             return
         if done != load_id:                       # an older load that was replaced
-            self.root.after(0, self.check_loaded, load_id, source)
+            self.root.after(0, self.check_loaded, load_id, source, note)
             return
         self.load_button.state(["!disabled"])
         if error:
             return self.set_status(error, True)
         self.show_text(text, title, source)
+        if note:
+            self.set_status(note + " " + self.status.cget("text"))
 
     def show_text(self, text, title, source):
         self.remember_place()
@@ -327,7 +350,9 @@ class App:
         self.load_id += 1
         self.load_button.state(["!disabled"])
 
-    def clear(self):
+    def new(self):
+        """Put this article away, keeping its place, and get ready for another."""
+        had_text = bool(self.words)
         self.cancel_load()
         self.pause()
         self.remember_place()
@@ -337,7 +362,8 @@ class App:
         self.title, self.pos = "", 0
         self.refresh_words()
         self.draw()
-        self.set_status("Ready.")
+        self.set_status("Ready for a new article." + (
+            " To get the last text back, click the big box and press Ctrl+Z." if had_text else ""))
         self.entry.focus_set()
 
     def replace_selection(self, event):
@@ -363,6 +389,11 @@ class App:
         self.pause()
         self.dirty = True
         self.root.after_idle(self.after_edit)
+
+    def undone(self):
+        self.pause()
+        self.dirty = True
+        self.after_edit()
 
     def after_edit(self):
         if self.dirty:
@@ -495,6 +526,18 @@ class App:
             self.remember_place()
             self.draw()
 
+    def stop(self):
+        """Stop reading (or loading) and go back to the first word."""
+        if self.load_button.instate(["disabled"]):
+            self.cancel_load()
+            return self.set_status("Loading stopped.")
+        if not self.words:
+            return
+        self.pause()
+        self.go_to(0)
+        self.remember_place()                     # at the start, so this forgets the old place
+        self.set_status("Stopped. Play starts from the beginning.")
+
     def mark_word(self):
         self.text.tag_remove("now", "1.0", "end")
         if self.words and not self.dirty:
@@ -602,7 +645,10 @@ class App:
         c.delete("all")
         width, height = c.winfo_width(), c.winfo_height()
         middle = height / 2
-        if self.words:
+        if self.dropping:
+            c.create_text(width / 2, middle, text="Let go to open this file",
+                          font=("Segoe UI", 18, "bold"), fill=ACCENT)
+        elif self.words:
             word = str(self.countdown) if self.countdown else self.words[self.pos].text
             split = pacing.focus_index(word)
             anchor = width * (0.42 if self.focus.get() else 0.5)
@@ -640,7 +686,7 @@ class App:
 
     def show_context(self):
         """While paused part-way through, show the paragraph with the current word marked."""
-        if self.playing or not self.words or self.pos == 0:
+        if self.playing or self.dropping or not self.words or self.pos == 0:
             return self.context.place_forget()
         word = self.words[self.pos]
         self.context.delete("1.0", "end")

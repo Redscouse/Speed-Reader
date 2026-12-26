@@ -4,7 +4,7 @@ A Windows 11 app that shows an article one word at a time, in the same place, at
 
 ![The app window](docs/screenshot.png)
 
-It takes web links, PDFs, Word documents (.docx) and pasted text, and keeps the main story without the adverts and other headlines.
+It takes web links, pasted text, and PDF or Word (.docx) files that you open or drag onto the window, and keeps the main story without the adverts and other headlines.
 
 ## Start it
 
@@ -28,4 +28,4 @@ Keys, switches and what it can't read are in [README.txt](README.txt).
 
 ## Status
 
-First version, 26 December 2026. Tested on Linux, not yet on Windows.
+Version 2, 26 December 2026: adds Stop, New, and drag and drop anywhere on the window. The automatic checks run on Linux, so drag and drop still needs a try on Windows.

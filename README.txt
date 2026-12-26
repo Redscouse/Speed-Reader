@@ -10,8 +10,11 @@ Starting it
    then double-click the file again.
 
 Using it
-- Paste a web link and press Load, open a PDF, Word (.docx), text or saved web
-  page, or paste text straight into the big box. Then press Play.
+- Drag a PDF, Word (.docx), text or saved web page file from its folder and
+  drop it anywhere on the window. Or press Open file, paste a web link and
+  press Load, or paste text straight into the big box. Then press Play.
+- Pause keeps your place. Stop goes back to the beginning. New clears the
+  window for another article and remembers where you were in this one.
 - The big box shows exactly what will be read, so you can trim it first.
 - Double-click a word in the big box to start from there.
 
