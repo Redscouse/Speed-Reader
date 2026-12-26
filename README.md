@@ -14,7 +14,7 @@ It takes web links, pasted text, and PDF or Word (.docx) files that you open or 
 
 If it says Python is missing, open Terminal, run `winget install Python.Python.3.13`, then double-click the file again.
 
-Keys, switches and what it can't read are in [README.txt](README.txt).
+Keys, switches and what it can't read are in [README.txt](README.txt). First edit.
 
 ## What each file does
 
